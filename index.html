@@ -649,48 +649,62 @@ function exportHouseImage(key) {
   a.click();
 }
 
-/* 把 canvas 写入剪贴板：必须在点击的同步调用栈中调用 clipboard.write */
-function writeClipboard(canvases, okMsg) {
+function copySetStatus(msg, cls) {
   var statusEl = document.getElementById("copyStatus");
-  function setStatus(msg, cls) {
-    if (statusEl) { statusEl.textContent = msg; statusEl.className = "ocr-status" + (cls ? " " + cls : ""); }
-  }
-  if (!navigator.clipboard || !navigator.clipboard.write || typeof ClipboardItem === "undefined") {
-    setStatus("当前浏览器不支持直接复制图片，请用「导出图片」按钮。", "err");
-    alert("当前浏览器不支持复制图片到剪贴板，请使用「导出图片」按钮。");
-    return;
-  }
-  setStatus("正在生成图片…");
-  /* 用 Promise 作为 ClipboardItem 的值，write 在点击同步栈内立即发起 */
-  var items;
-  try {
-    items = canvases.map(function (c) {
-      var blobPromise = new Promise(function (resolve, reject) {
-        c.toBlob(function (b) { b ? resolve(b) : reject(new Error("生成失败")); }, "image/png");
-      });
-      return new ClipboardItem({ "image/png": blobPromise });
-    });
-    navigator.clipboard.write(items).then(function () {
-      setStatus(okMsg, "ok");
-    }).catch(function (e) {
-      var msg = e && e.name === "NotAllowedError"
-        ? "浏览器拒绝了剪贴板写入。请点地址栏左侧的站点图标 → 允许「剪贴板」权限后重试，或改用「导出图片」。"
-        : "复制失败：" + (e && e.message ? e.message : e) + "。请改用「复制合并长图」或「导出图片」。";
-      setStatus(msg, "err");
-      alert(msg);
-    });
-  } catch (e) {
-    setStatus("复制失败：" + (e && e.message ? e.message : e), "err");
-    alert("复制失败，请改用「复制合并长图」或「导出图片」。");
-  }
+  if (statusEl) { statusEl.textContent = msg; statusEl.className = "ocr-status" + (cls ? " " + cls : ""); }
+}
+function makeClipboardItem(canvas) {
+  var blobPromise = new Promise(function (resolve, reject) {
+    canvas.toBlob(function (b) { b ? resolve(b) : reject(new Error("生成失败")); }, "image/png");
+  });
+  return new ClipboardItem({ "image/png": blobPromise });
+}
+function clipboardAvailable() {
+  return navigator.clipboard && navigator.clipboard.write && typeof ClipboardItem !== "undefined";
 }
 
-/* 一键复制四张图片到剪贴板 */
+/* 一键复制：优先复制 4 张单图，浏览器不支持多图时自动降级为合并长图 */
 function copyAllImages() {
   var results = HOUSEHOLDS.map(function (h) { return buildHouseCanvas(h.key); });
   if (results.some(function (r) { return !r; })) { alert("暂无数据"); return; }
-  writeClipboard(results.map(function (r) { return r.canvas; }),
-    "已复制 4 张图片到剪贴板。微信等一次通常只粘贴一张，可逐个粘贴；或点「复制合并长图」一次贴全部。");
+  if (!clipboardAvailable()) { copyMergedImage(); return; }
+  var merged = buildMergedCanvas();
+  var items4 = results.map(function (r) { return makeClipboardItem(r.canvas); });
+  var itemMerged = merged ? makeClipboardItem(merged) : null;
+  copySetStatus("正在生成并复制 4 张图片…");
+  /* write 必须在点击的同步栈中发起 */
+  navigator.clipboard.write(items4).then(function () {
+    copySetStatus("已复制 4 张图片到剪贴板，可逐张粘贴（微信一次通常只贴一张）。", "ok");
+  }).catch(function () {
+    /* Edge/Chrome 多数版本不支持一次写多张图片，自动降级为单张长图 */
+    if (!itemMerged) { copySetStatus("复制失败，请用「导出图片」按钮。", "err"); return; }
+    copySetStatus("浏览器不支持一次复制多张，已自动改为复制合并长图…");
+    navigator.clipboard.write([itemMerged]).then(function () {
+      copySetStatus("已复制 4 合 1 长图，直接粘贴即可一次贴全四户。", "ok");
+    }).catch(function (e) {
+      var msg = "复制失败：" + (e && e.message ? e.message : e) + "。请用每户的「导出图片」按钮。" ;
+      copySetStatus(msg, "err");
+    });
+  });
+}
+
+/* 复制合并长图（单张，兼容性最好） */
+function writeClipboard(canvases, okMsg) {
+  if (!clipboardAvailable()) {
+    copySetStatus("当前浏览器不支持直接复制图片，请用「导出图片」按钮。", "err");
+    return;
+  }
+  copySetStatus("正在生成图片…");
+  try {
+    var items = canvases.map(makeClipboardItem);
+    navigator.clipboard.write(items).then(function () {
+      copySetStatus(okMsg, "ok");
+    }).catch(function (e) {
+      copySetStatus("复制失败：" + (e && e.message ? e.message : e) + "。请用「导出图片」按钮。", "err");
+    });
+  } catch (e) {
+    copySetStatus("复制失败，请用「导出图片」按钮。", "err");
+  }
 }
 
 /* 把四户图片纵向拼成一张长图，一次粘贴即可 */
