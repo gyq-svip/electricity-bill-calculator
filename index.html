@@ -247,6 +247,30 @@
     </div>
   </section>
 
+  <section class="card" style="margin-top:18px">
+    <h2>⑥ 云备份到 GitHub Gist <span class="badge">点一次存一次</span></h2>
+    <p class="hint">填入你的 GitHub Personal Access Token（需勾选 gist 权限），点一次按钮就把当前数据存到你的 Gist。<strong>Token 只存在你自己浏览器，不会写进网页代码。</strong>公开 Gist 方便你随时用网址查看数据。</p>
+    <div class="field-row" style="margin-bottom:12px">
+      <div style="flex:1;min-width:220px">
+        <label>GitHub Token</label>
+        <input type="password" id="gistToken" placeholder="ghp_... 或 40 位经典 token（需 gist 权限）">
+      </div>
+    </div>
+    <div class="toolbar">
+      <button class="btn btn-primary" id="gistSaveBtn">保存到 Gist</button>
+      <button class="btn" id="gistLoadBtn">从 Gist 恢复</button>
+      <button class="btn" id="gistOpenBtn" style="display:none">打开我的 Gist</button>
+    </div>
+    <div class="ocr-status" id="gistStatus"></div>
+    <div class="tip">首次点「保存到 Gist」会新建一个公开 Gist 并记住它的 ID；以后每次点都是更新同一个 Gist，不会越存越多。换设备时需重新填 token 并点「从 Gist 恢复」，或填入已有 Gist ID。</div>
+    <div class="field-row" style="margin-top:10px">
+      <div style="flex:1;min-width:220px">
+        <label>已有 Gist ID（换设备恢复时可选填入）</label>
+        <input type="text" id="gistId" placeholder="例如 4a2db0db52bf0ed26b7c02e746881735">
+      </div>
+    </div>
+  </section>
+
   <div class="footer">纯前端计算 · 无需联网 · 数据仅保存在本机浏览器</div>
 </div>
 
@@ -875,6 +899,112 @@ document.getElementById("clearBtn").addEventListener("click", function () {
   if (!confirm("确定清空全部数据吗？此操作不可撤销，建议先导出备份。")) return;
   state = { startYear: 2026, startMonth: 1, base: { A: 0, B: 0, C: 0, D: 0 }, records: [] };
   saveState(); renderAll();
+});
+
+/* ---------- 云备份到 GitHub Gist ---------- */
+var GIST_TOKEN_KEY = "electricity-gist-token";
+var GIST_ID_KEY = "electricity-gist-id";
+var GIST_FILE = "electricity-bill-data.json";
+
+function gistStatus(msg, cls) {
+  var el = document.getElementById("gistStatus");
+  el.textContent = msg || "";
+  el.className = "ocr-status" + (cls ? " " + cls : "");
+}
+function initGistFields() {
+  var t = localStorage.getItem(GIST_TOKEN_KEY);
+  var id = localStorage.getItem(GIST_ID_KEY);
+  if (t) document.getElementById("gistToken").value = t;
+  if (id) {
+    document.getElementById("gistId").value = id;
+    document.getElementById("gistOpenBtn").style.display = "";
+  }
+}
+initGistFields();
+
+document.getElementById("gistToken").addEventListener("change", function () {
+  try { localStorage.setItem(GIST_TOKEN_KEY, this.value.trim()); } catch (e) {}
+});
+document.getElementById("gistId").addEventListener("change", function () {
+  var id = this.value.trim();
+  try { id ? localStorage.setItem(GIST_ID_KEY, id) : localStorage.removeItem(GIST_ID_KEY); } catch (e) {}
+  document.getElementById("gistOpenBtn").style.display = id ? "" : "none";
+});
+document.getElementById("gistOpenBtn").addEventListener("click", function () {
+  var id = document.getElementById("gistId").value.trim();
+  if (id) window.open("https://gist.github.com/" + id, "_blank");
+});
+
+function gistHeaders(token) {
+  return {
+    "Authorization": "Bearer " + token,
+    "Accept": "application/vnd.github+json",
+    "Content-Type": "application/json"
+  };
+}
+
+document.getElementById("gistSaveBtn").addEventListener("click", function () {
+  var token = document.getElementById("gistToken").value.trim();
+  var id = document.getElementById("gistId").value.trim();
+  if (!token) { gistStatus("请先填入 GitHub Token（需 gist 权限）。", "err"); return; }
+  try { localStorage.setItem(GIST_TOKEN_KEY, token); } catch (e) {}
+  gistStatus("正在备份到 Gist…");
+  var payload = {
+    description: "电费分摊计算器数据备份 - " + new Date().toLocaleString("zh-CN"),
+    public: true,
+    files: {}
+  };
+  payload.files[GIST_FILE] = { content: JSON.stringify(state, null, 2) };
+  var url = id ? "https://api.github.com/gists/" + id : "https://api.github.com/gists";
+  var method = id ? "PATCH" : "POST";
+  fetch(url, { method: method, headers: gistHeaders(token), body: JSON.stringify(payload) })
+    .then(function (resp) {
+      return resp.text().then(function (txt) {
+        var data; try { data = JSON.parse(txt); } catch (e) { data = {}; }
+        if (!resp.ok) throw new Error(data.message || ("HTTP " + resp.status));
+        return data;
+      });
+    })
+    .then(function (data) {
+      var gid = data.id || id;
+      document.getElementById("gistId").value = gid;
+      try { localStorage.setItem(GIST_ID_KEY, gid); } catch (e) {}
+      document.getElementById("gistOpenBtn").style.display = "";
+      gistStatus("备份成功！Gist ID：" + gid + "（点「打开我的 Gist」可查看）。最近备份时间：" + new Date().toLocaleString("zh-CN"), "ok");
+    })
+    .catch(function (e) {
+      gistStatus("备份失败：" + (e && e.message ? e.message : e) + "。请检查 Token 是否有 gist 权限。", "err");
+    });
+});
+
+document.getElementById("gistLoadBtn").addEventListener("click", function () {
+  var token = document.getElementById("gistToken").value.trim();
+  var id = document.getElementById("gistId").value.trim();
+  if (!token) { gistStatus("请先填入 GitHub Token。", "err"); return; }
+  if (!id) { gistStatus("请填入已有的 Gist ID。", "err"); return; }
+  if (!confirm("从 Gist 恢复会覆盖当前浏览器里的数据，确定继续吗？")) return;
+  gistStatus("正在从 Gist 读取…");
+  fetch("https://api.github.com/gists/" + id, { method: "GET", headers: gistHeaders(token) })
+    .then(function (resp) {
+      return resp.text().then(function (txt) {
+        var data; try { data = JSON.parse(txt); } catch (e) { data = {}; }
+        if (!resp.ok) throw new Error(data.message || ("HTTP " + resp.status));
+        return data;
+      });
+    })
+    .then(function (data) {
+      var f = data.files && data.files[GIST_FILE];
+      if (!f) throw new Error("Gist 里没有找到 " + GIST_FILE);
+      return f.raw_url ? fetch(f.raw_url).then(function (r) { return r.json(); }) : JSON.parse(f.content);
+    })
+    .then(function (s) {
+      if (!s || !s.base || !Array.isArray(s.records)) throw new Error("数据格式不正确");
+      state = s; saveState(); renderAll();
+      gistStatus("恢复成功！已载入 " + s.records.length + " 个月的数据。", "ok");
+    })
+    .catch(function (e) {
+      gistStatus("恢复失败：" + (e && e.message ? e.message : e), "err");
+    });
 });
 
 renderAll();
