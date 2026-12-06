@@ -229,6 +229,7 @@
     <div class="results-header">
       <h2 style="font-size:16px;margin:0 0 10px">④ 分摊结果 <span class="tag">自动滚动显示最近 3 个月</span></h2>
       <button class="btn btn-primary" id="copyAllBtn" style="margin-bottom:10px">一键复制 4 张图片</button>
+      <button class="btn" id="copyMergedBtn" style="margin-bottom:10px">复制合并长图（一次贴全）</button>
     </div>
     <div class="ocr-status" id="copyStatus"></div>
     <span class="summary-line" id="balanceInfo"></span>
@@ -541,6 +542,7 @@ document.getElementById("results").addEventListener("click", function (e) {
   exportHouseImage(btn.dataset.export);
 });
 document.getElementById("copyAllBtn").addEventListener("click", copyAllImages);
+document.getElementById("copyMergedBtn").addEventListener("click", copyMergedImage);
 
 function buildHouseCanvas(key) {
   var all = computeAll();
@@ -623,34 +625,73 @@ function exportHouseImage(key) {
   a.click();
 }
 
-/* 一键复制四张图片到剪贴板 */
-function copyAllImages() {
-  var results = HOUSEHOLDS.map(function (h) { return buildHouseCanvas(h.key); });
-  if (results.some(function (r) { return !r; })) { alert("暂无数据"); return; }
+/* 把 canvas 写入剪贴板：必须在点击的同步调用栈中调用 clipboard.write */
+function writeClipboard(canvases, okMsg) {
   var statusEl = document.getElementById("copyStatus");
   function setStatus(msg, cls) {
     if (statusEl) { statusEl.textContent = msg; statusEl.className = "ocr-status" + (cls ? " " + cls : ""); }
   }
   if (!navigator.clipboard || !navigator.clipboard.write || typeof ClipboardItem === "undefined") {
-    setStatus("当前浏览器不支持直接复制图片，请用每户的「导出图片」按钮。", "err");
-    alert("当前浏览器不支持复制图片到剪贴板，请使用每户的「导出图片」按钮。");
+    setStatus("当前浏览器不支持直接复制图片，请用「导出图片」按钮。", "err");
+    alert("当前浏览器不支持复制图片到剪贴板，请使用「导出图片」按钮。");
     return;
   }
-  setStatus("正在生成并复制 4 张图片…");
-  var items = results.map(function (r) {
-    var blob = new Promise(function (resolve, reject) {
-      r.canvas.toBlob(function (b) { b ? resolve(b) : reject(new Error("生成失败")); }, "image/png");
+  setStatus("正在生成图片…");
+  /* 用 Promise 作为 ClipboardItem 的值，write 在点击同步栈内立即发起 */
+  var items;
+  try {
+    items = canvases.map(function (c) {
+      var blobPromise = new Promise(function (resolve, reject) {
+        c.toBlob(function (b) { b ? resolve(b) : reject(new Error("生成失败")); }, "image/png");
+      });
+      return new ClipboardItem({ "image/png": blobPromise });
     });
-    return blob.then(function (b) { return new ClipboardItem({ "image/png": b }); });
-  });
-  Promise.all(items).then(function (clipItems) {
-    return navigator.clipboard.write(clipItems).then(function () {
-      setStatus("已复制 4 张图片到剪贴板，可直接粘贴到微信/聊天窗口。", "ok");
+    navigator.clipboard.write(items).then(function () {
+      setStatus(okMsg, "ok");
+    }).catch(function (e) {
+      var msg = e && e.name === "NotAllowedError"
+        ? "浏览器拒绝了剪贴板写入。请点地址栏左侧的站点图标 → 允许「剪贴板」权限后重试，或改用「导出图片」。"
+        : "复制失败：" + (e && e.message ? e.message : e) + "。请改用「复制合并长图」或「导出图片」。";
+      setStatus(msg, "err");
+      alert(msg);
     });
-  }).catch(function (e) {
-    setStatus("复制失败：" + (e && e.message ? e.message : e) + "。请逐户点「导出图片」。", "err");
-    alert("复制失败，可能浏览器未授权剪贴板权限。请逐户点「导出图片」按钮。");
+  } catch (e) {
+    setStatus("复制失败：" + (e && e.message ? e.message : e), "err");
+    alert("复制失败，请改用「复制合并长图」或「导出图片」。");
+  }
+}
+
+/* 一键复制四张图片到剪贴板 */
+function copyAllImages() {
+  var results = HOUSEHOLDS.map(function (h) { return buildHouseCanvas(h.key); });
+  if (results.some(function (r) { return !r; })) { alert("暂无数据"); return; }
+  writeClipboard(results.map(function (r) { return r.canvas; }),
+    "已复制 4 张图片到剪贴板。微信等一次通常只粘贴一张，可逐个粘贴；或点「复制合并长图」一次贴全部。");
+}
+
+/* 把四户图片纵向拼成一张长图，一次粘贴即可 */
+function buildMergedCanvas() {
+  var results = HOUSEHOLDS.map(function (h) { return buildHouseCanvas(h.key); });
+  if (results.some(function (r) { return !r; })) return null;
+  var gap = 20 * 2;
+  var w = Math.max.apply(null, results.map(function (r) { return r.canvas.width; }));
+  var h = results.reduce(function (s, r) { return s + r.canvas.height; }, 0) + gap * (results.length - 1);
+  var merged = document.createElement("canvas");
+  merged.width = w; merged.height = h;
+  var ctx = merged.getContext("2d");
+  ctx.fillStyle = "#f4f6fb"; ctx.fillRect(0, 0, w, h);
+  var y = 0;
+  results.forEach(function (r) {
+    ctx.drawImage(r.canvas, 0, y);
+    y += r.canvas.height + gap;
   });
+  return merged;
+}
+
+function copyMergedImage() {
+  var merged = buildMergedCanvas();
+  if (!merged) { alert("暂无数据"); return; }
+  writeClipboard([merged], "已复制 4 合 1 长图到剪贴板，可直接粘贴到微信/聊天窗口（一次贴全四户）。");
 }
 
 /* ---------- OCR 拍照识别（浏览器本地） ---------- */
