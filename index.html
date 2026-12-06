@@ -472,7 +472,7 @@ function renderResults() {
   var html = "";
   HOUSEHOLDS.forEach(function (h) {
     html += '<div class="result-card">';
-    html += '<div class="result-head"><h3>' + h.name + '</h3><button class="btn btn-sm" data-export="' + h.key + '">导出图片</button></div>';
+    html += '<div class="result-head"><h3>' + h.name + '</h3><span><button class="btn btn-sm btn-primary" data-copyone="' + h.key + '" style="margin-right:6px">复制图片</button><button class="btn btn-sm" data-export="' + h.key + '">导出图片</button></span></div>';
     html += '<div class="table-wrap"><table>';
     html += "<thead><tr><th>月份</th><th>当月读数(度)</th><th>总用电量(度)</th><th>本月用电量(度)</th><th>占比</th><th>应付电费(元)</th></tr></thead>";
     html += "<tbody>";
@@ -561,6 +561,8 @@ document.getElementById("addBtn").addEventListener("click", function () {
 
 /* ---------- 结果卡片：导出每户图片 ---------- */
 document.getElementById("results").addEventListener("click", function (e) {
+  var copyBtn = e.target.closest("button[data-copyone]");
+  if (copyBtn) { copyOneImage(copyBtn.dataset.copyone); return; }
   var btn = e.target.closest("button[data-export]");
   if (!btn) return;
   exportHouseImage(btn.dataset.export);
@@ -705,6 +707,13 @@ function writeClipboard(canvases, okMsg) {
   } catch (e) {
     copySetStatus("复制失败，请用「导出图片」按钮。", "err");
   }
+}
+
+/* 复制单户图片 */
+function copyOneImage(key) {
+  var r = buildHouseCanvas(key);
+  if (!r) { alert("暂无数据"); return; }
+  writeClipboard([r.canvas], "已复制 " + r.name + " 的图片到剪贴板，可直接粘贴。");
 }
 
 /* 把四户图片纵向拼成一张长图，一次粘贴即可 */
