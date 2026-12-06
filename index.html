@@ -228,9 +228,11 @@
   <section>
     <div class="results-header">
       <h2 style="font-size:16px;margin:0 0 10px">④ 分摊结果 <span class="tag">自动滚动显示最近 3 个月</span></h2>
-      <span class="summary-line" id="balanceInfo"></span>
+      <button class="btn btn-primary" id="copyAllBtn" style="margin-bottom:10px">一键复制 4 张图片</button>
     </div>
-    <div class="results-grid" id="results"></div>
+    <div class="ocr-status" id="copyStatus"></div>
+    <span class="summary-line" id="balanceInfo"></span>
+    <div class="results-grid" id="results" style="margin-top:8px"></div>
   </section>
 
   <section class="card" style="margin-top:18px">
@@ -538,10 +540,11 @@ document.getElementById("results").addEventListener("click", function (e) {
   if (!btn) return;
   exportHouseImage(btn.dataset.export);
 });
+document.getElementById("copyAllBtn").addEventListener("click", copyAllImages);
 
-function exportHouseImage(key) {
+function buildHouseCanvas(key) {
   var all = computeAll();
-  if (!all.length) { alert("暂无数据"); return; }
+  if (!all.length) return null;
   var h = HOUSEHOLDS.filter(function (x) { return x.key === key; })[0];
   var win = all.slice(Math.max(0, all.length - 3));
   var cols = [
@@ -608,10 +611,46 @@ function exportHouseImage(key) {
   ctx.textAlign = "left";
   ctx.fillStyle = "#9ca3af"; ctx.font = "12px Microsoft YaHei, sans-serif";
   ctx.fillText("电费分摊计算器 生成", pad, H - pad + 6);
+  return { canvas: c, name: h.name, month: latest.month };
+}
+
+function exportHouseImage(key) {
+  var r = buildHouseCanvas(key);
+  if (!r) { alert("暂无数据"); return; }
   var a = document.createElement("a");
-  a.href = c.toDataURL("image/png");
-  a.download = h.name + "电费分摊_" + latest.month + ".png";
+  a.href = r.canvas.toDataURL("image/png");
+  a.download = r.name + "电费分摊_" + r.month + ".png";
   a.click();
+}
+
+/* 一键复制四张图片到剪贴板 */
+function copyAllImages() {
+  var results = HOUSEHOLDS.map(function (h) { return buildHouseCanvas(h.key); });
+  if (results.some(function (r) { return !r; })) { alert("暂无数据"); return; }
+  var statusEl = document.getElementById("copyStatus");
+  function setStatus(msg, cls) {
+    if (statusEl) { statusEl.textContent = msg; statusEl.className = "ocr-status" + (cls ? " " + cls : ""); }
+  }
+  if (!navigator.clipboard || !navigator.clipboard.write || typeof ClipboardItem === "undefined") {
+    setStatus("当前浏览器不支持直接复制图片，请用每户的「导出图片」按钮。", "err");
+    alert("当前浏览器不支持复制图片到剪贴板，请使用每户的「导出图片」按钮。");
+    return;
+  }
+  setStatus("正在生成并复制 4 张图片…");
+  var items = results.map(function (r) {
+    var blob = new Promise(function (resolve, reject) {
+      r.canvas.toBlob(function (b) { b ? resolve(b) : reject(new Error("生成失败")); }, "image/png");
+    });
+    return blob.then(function (b) { return new ClipboardItem({ "image/png": b }); });
+  });
+  Promise.all(items).then(function (clipItems) {
+    return navigator.clipboard.write(clipItems).then(function () {
+      setStatus("已复制 4 张图片到剪贴板，可直接粘贴到微信/聊天窗口。", "ok");
+    });
+  }).catch(function (e) {
+    setStatus("复制失败：" + (e && e.message ? e.message : e) + "。请逐户点「导出图片」。", "err");
+    alert("复制失败，可能浏览器未授权剪贴板权限。请逐户点「导出图片」按钮。");
+  });
 }
 
 /* ---------- OCR 拍照识别（浏览器本地） ---------- */
